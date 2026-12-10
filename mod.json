@@ -1,9 +1,0 @@
-{
-  "geode": "6.0.0",
-  "gd": { "android": "2.2091" },
-  "id": "pemain.auto-layout",
-  "name": "Auto Layout",
-  "version": "v1.0.0",
-  "developer": "Pemain",
-  "description": "Buat layout otomatis sesuai difficulty."
-}
