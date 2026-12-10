@@ -3,7 +3,7 @@
   "gd": { "android": "2.2091" },
   "id": "pemain.auto-layout",
   "name": "Auto Layout",
-  "version": "v1.1.0",
+  "version": "v1.2.0",
   "developer": "Pemain",
   "description": "Buat layout otomatis sesuai difficulty."
 }
