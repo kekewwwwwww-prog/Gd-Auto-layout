@@ -1,9 +1,34 @@
 {
   "geode": "6.0.0",
-  "gd": { "android": "2.2091" },
+  "gd": {
+    "android": "2.2091"
+  },
   "id": "pemain.auto-layout",
   "name": "Auto Layout",
-  "version": "v1.2.0",
+  "version": "v1.3.0",
   "developer": "Pemain",
-  "description": "Buat layout otomatis sesuai difficulty."
+  "description": "Buat layout otomatis sesuai difficulty.",
+  "settings": {
+    "sync-ms": {
+      "type": "int",
+      "name": "Koreksi Sync (ms)",
+      "default": 0,
+      "min": -300,
+      "max": 300
+    },
+    "block-id": {
+      "type": "int",
+      "name": "ID Grid Block",
+      "default": 83,
+      "min": 1,
+      "max": 4539
+    },
+    "slope-id": {
+      "type": "int",
+      "name": "ID Slope",
+      "default": 289,
+      "min": 1,
+      "max": 4539
+    }
+  }
 }
