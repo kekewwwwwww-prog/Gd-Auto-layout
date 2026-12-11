@@ -37,7 +37,7 @@ static Song analyze(std::string path) {
     snd->getDefaults(&freq, nullptr);
     bool isFloat = fmt == FMOD_SOUND_FORMAT_PCMFLOAT;
     if (ch < 1 || freq <= 0 || (!isFloat && fmt != FMOD_SOUND_FORMAT_PCM16)) { snd->release(); return song; }
-    int const hop = 1024;
+    int const hop = 512;
     float hopT = hop / freq, prev = 0;
     std::vector<char> buf(hop * ch * (bits / 8));
     std::vector<float> env;
@@ -56,7 +56,7 @@ static Song analyze(std::string path) {
         prev = e;
     }
     snd->release();
-    if (env.size() < 300) return song;
+    if (env.size() < 600) return song;
     float best = -1;
     for (float bpm = 90; bpm <= 180; bpm += .1f) {
         float beat = 60.f / bpm;
@@ -101,7 +101,7 @@ static std::vector<float> findHits(Song const& song, float from, float to, float
         if (lo > hi) continue;
         int p = std::max_element(e.begin() + lo, e.begin() + hi + 1) - e.begin();
         bool onBeat = k % 2 == 0, strong = e[p] > mean * 1.5f;
-        float t = strong ? p * song.hop : g;
+        float t = strong ? (p + .5f) * song.hop : g;
         if ((onBeat || strong) && t - last >= gap) { hits.push_back(t); last = t; }
     }
     return hits;
@@ -122,12 +122,15 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
     };
     float const speeds[] = {311.58f, 387.42f, 468.f, 576.f};
     int const speedId[] = {201, 202, 203, 1334};
+    float const nudge = Mod::get()->getSettingValue<int64_t>("sync-ms") / 1000.f;
+    int const block = Mod::get()->getSettingValue<int64_t>("block-id");
+    int const slopeId = Mod::get()->getSettingValue<int64_t>("slope-id");
     float const average = energy(song, offset, song.length);
 
     float time = song.first;
     while (time < offset + 1.f) time += song.beat;
     float x = speeds[t.speed - 1] * (time - offset);
-    put(speedId[t.speed - 1], 15, 1);
+    put(speedId[t.speed - 1], 0, 1);
 
     std::vector<int> modes = {13, 47, 111, 660, 1331, 1933};
     std::shuffle(modes.begin(), modes.end(), rng);
@@ -138,19 +141,17 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
         int mode = modes[sec % 7];
         float t1 = time + song.beat * (t.beats + 2);
         bool drop = energy(song, time, t1) > average * 1.1f;
-        int sp = std::min(4, t.speed + (drop ? 1 : 0));
+        int sp = t.speed;
         float v = speeds[sp - 1];
-        bool mini = mode == 660 && drop && t.open < 2.f;
-        for (int y = 1; y <= 7; y += 3) {
+                for (int y = 1; y <= 7; y += 3) {
             put(mode, x, y);
             put(10, x + 30, y);
-            put(mini ? 101 : 99, x + 60, y);
-            put(speedId[sp - 1], x + 15, y);
         }
         float gap = mode == 12 ? std::max(t.minGap, .46f)
                   : (mode == 47 || mode == 1331) ? std::max(t.minGap, .34f) : t.minGap;
+        if (drop) gap *= mode == 12 ? 1.f : .8f;
         auto hits = findHits(song, time + std::max(song.beat * 1.5f, .6f), t1 - .2f, gap);
-        auto X = [&](float s) { return x + v * (s - time); };
+        auto X = [&](float s) { return x + v * (s - time + nudge); };
         float const stop = X(t1);
 
         if (!hits.empty() && mode == 12) {
@@ -160,7 +161,7 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
                 for (int s = 0; s < n; s++) put(8, mid + (s - (n - 1) / 2.f) * 30, 0);
             }
         } else if (!hits.empty() && (mode == 47 || mode == 1331)) {
-            for (float cx = x + 90; cx < stop; cx += 30) put(1, cx, 7);
+            for (float cx = x + 90; cx < stop; cx += 30) put(block, cx, 7);
             bool top = false;
             float late = 30 + t.open * 25;
             for (size_t i = 0; i < hits.size(); i++) {
@@ -172,23 +173,33 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
                 }
                 top = !top;
             }
-        } else if (!hits.empty() && mode == 660) { // wave: belok tepat di nada
-            float open = std::max(.9f, t.open * .65f), slope = mini ? 2.f : 1.f;
-            float h = .5f, dir = 1;
-            size_t next = 0;
-            for (float cx = X(hits[0]); cx < stop; cx += 30) {
-                float lo = h, hi = h;
-                for (int q = 0; q < 6; q++) {
-                    float px = cx - 15 + q * 5;
-                    if (next < hits.size() && px >= X(hits[next])) { dir = next % 2 ? -1 : 1; next++; }
-                    h += dir * slope * 5 / 30.f;
-                    if (h > 7.5f) dir = -1;
-                    if (h < .5f) dir = 1;
-                    lo = std::min(lo, h); hi = std::max(hi, h);
+        } else if (!hits.empty() && mode == 660) { // wave slope: tiap belokan tepat di nada
+            float gapV = std::max(.9f, t.open * .65f) * 30;
+            std::vector<float> turns;
+            for (size_t i = 0; i < hits.size(); i++) {
+                float a = X(hits[i]);
+                float b = i + 1 < hits.size() ? X(hits[i + 1]) : stop;
+                int parts = std::max(1, int(std::ceil((b - a) / 105.f)));
+                for (int p = 0; p < parts; p++) turns.push_back(a + (b - a) * p / parts);
+            }
+            turns.push_back(stop);
+            auto slope = [&](float sx, float sy, float w, bool fx, bool fy) {
+                if (sy + w / 2 < 0) return;
+                out += fmt::format("1,{},2,{:.2f},3,{:.2f},32,{:.3f}{}{};", slopeId, sx, sy,
+                    w / 30.f, fx ? ",4,1" : "", fy ? ",5,1" : "");
+            };
+            float h = 0, dir = 1;
+            for (size_t i = 0; i + 1 < turns.size(); i++) {
+                float len = turns[i + 1] - turns[i];
+                if (h + dir * len > 240 || h + dir * len < 0) dir = -dir;
+                for (float done = 0; done < len - 1; done += 30) {
+                    float w = std::min(30.f, len - done);
+                    float cx = turns[i] + done + w / 2, cy = h + dir * w / 2;
+                    slope(cx, cy - gapV, w, dir < 0, false);
+                    slope(cx, cy + gapV, w, dir > 0, true);
+                    h += dir * w;
                 }
-                int floorY = std::floor(lo - open) - 1;
-                if (floorY >= 0) put(1, cx, floorY);
-                put(1, cx, std::ceil(hi + open));
+                dir = -dir;
             }
         } else if (!hits.empty()) { // ship / ufo / swing
             float open = t.open + (mode == 13 ? 0.f : .5f);
@@ -196,7 +207,7 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
             float prev = time;
             auto gate = [&](float gx, int center) {
                 for (int y = 0; y < 10; y++)
-                    if (std::abs(y - center) >= open) put(1, gx, y);
+                    if (std::abs(y - center) >= open) put(block, gx, y);
             };
             for (float h : hits) {
                 int reach = std::clamp(int((h - prev) * 5), 1, 2);
@@ -205,8 +216,8 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
                 if (t.open < 2.f && h - prev > .4f) { // demon: rintangan tambahan di tengah
                     float mx = (X(prev) + X(h)) / 2;
                     int m = (old + c) / 2;
-                    put(1, mx, m + 3);
-                    if (m >= 3) put(1, mx, m - 3);
+                    put(block, mx, m + 3);
+                    if (m >= 3) put(block, mx, m - 3);
                 }
                 gate(X(h), c);
                 prev = h;
@@ -223,7 +234,17 @@ protected:
     LevelEditorLayer* m_editor = nullptr;
 
     bool init(LevelEditorLayer* editor) {
-        if (!Popup::init(420.f, 240.f)) return false;
+        if (!Popup::init(420.f, 240.f, "GJ_square05.png")) return false;
+        m_bgSprite->setZOrder(-3);
+        auto grad = CCLayerGradient::create({45, 10, 90, 255}, {0, 130, 170, 255}, {1.f, -1.f});
+        grad->setContentSize({408.f, 228.f});
+        grad->setPosition({6.f, 6.f});
+        m_mainLayer->addChild(grad, -2);
+        for (float gy : {34.f, 204.f}) {
+            auto line = CCLayerColor::create({0, 255, 255, 160}, 360.f, 1.5f);
+            line->setPosition({30.f, gy});
+            m_mainLayer->addChild(line, -1);
+        }
         m_editor = editor;
         this->setTitle("Auto Layout");
         for (int i = 0; i < 10; i++) {
@@ -231,8 +252,8 @@ protected:
             tile->setContentSize({72.f, 76.f});
             auto bg = CCScale9Sprite::create("square02b_001.png");
             bg->setContentSize({72.f, 76.f});
-            bg->setColor({0, 0, 0});
-            bg->setOpacity(90);
+            bg->setColor(i < 5 ? ccColor3B{10, 20, 50} : ccColor3B{60, 0, 25});
+            bg->setOpacity(190);
             bg->setPosition({36.f, 38.f});
             tile->addChild(bg);
             auto face = CCSprite::createWithSpriteFrameName(TIERS[i].icon);
