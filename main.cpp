@@ -88,21 +88,19 @@ static Song analyze(std::string path) {
 // Waktu pukulan nada asli di lagu, dicari di sekitar grid setengah ketukan
 static std::vector<float> findHits(Song const& song, float from, float to, float gap) {
     auto const& e = song.env;
-    float mean = 0; int count = 0;
-    for (size_t i = from / song.hop; i < to / song.hop && i < e.size(); i++) { mean += e[i]; count++; }
-    mean /= std::max(count, 1);
     std::vector<float> hits;
-    float half = song.beat / 2, last = from - gap;
-    int k = std::ceil((from - song.first) / half);
-    for (; song.first + k * half < to; k++) {
-        float g = song.first + k * half;
-        int lo = std::max(0, int((g - .06f) / song.hop));
-        int hi = std::min<int>(e.size() - 1, (g + .06f) / song.hop);
-        if (lo > hi) continue;
-        int p = std::max_element(e.begin() + lo, e.begin() + hi + 1) - e.begin();
-        bool onBeat = k % 2 == 0, strong = e[p] > mean * 1.5f;
-        float t = strong ? (p + .5f) * song.hop : g;
-        if ((onBeat || strong) && t - last >= gap) { hits.push_back(t); last = t; }
+    int const n = e.size(), near = .4f / song.hop;
+    float last = from - gap;
+    for (int i = std::max(3, int(from / song.hop)); i < n - 3 && i * song.hop < to; i++) {
+        float t = (i + .5f) * song.hop;
+        if (t - last > std::max(gap, song.beat) * 1.6f) { // bagian sepi: ikut ketukan
+            float g = song.first + std::ceil((last + gap - song.first) / song.beat) * song.beat;
+            if (g <= t && g >= from) { hits.push_back(g); last = g; }
+        }
+        if (t - last < gap || e[i] < *std::max_element(e.begin() + i - 3, e.begin() + i + 4)) continue;
+        float mean = 0; int c = 0;
+        for (int k = std::max(0, i - near); k < std::min(n, i + near); k++, c++) mean += e[k];
+        if (e[i] > mean / c * 2.f + .01f) { hits.push_back(t); last = t; }
     }
     return hits;
 }
@@ -122,9 +120,10 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
     };
     float const speeds[] = {311.58f, 387.42f, 468.f, 576.f};
     int const speedId[] = {201, 202, 203, 1334};
+    std::vector<std::pair<float, int>> cells;
+    auto cell = [&](float cx, int row) { cells.push_back({cx, row}); };
     float const nudge = Mod::get()->getSettingValue<int64_t>("sync-ms") / 1000.f;
-    int const block = Mod::get()->getSettingValue<int64_t>("block-id");
-    int const slopeId = Mod::get()->getSettingValue<int64_t>("slope-id");
+        int const slopeId = Mod::get()->getSettingValue<int64_t>("slope-id");
     float const average = energy(song, offset, song.length);
 
     float time = song.first;
@@ -147,21 +146,40 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
             put(mode, x, y);
             put(10, x + 30, y);
         }
-        float gap = mode == 12 ? std::max(t.minGap, .46f)
+        float gap = mode == 12 ? std::max(t.minGap, .18f)
                   : (mode == 47 || mode == 1331) ? std::max(t.minGap, .34f) : t.minGap;
         if (drop) gap *= mode == 12 ? 1.f : .8f;
         auto hits = findHits(song, time + std::max(song.beat * 1.5f, .6f), t1 - .2f, gap);
         auto X = [&](float s) { return x + v * (s - time + nudge); };
         float const stop = X(t1);
 
-        if (!hits.empty() && mode == 12) {
-            for (float h : hits) {
-                float mid = X(h) + v * .21f;
-                int n = rnd(std::max(1, t.spikes - 1), t.spikes);
-                for (int s = 0; s < n; s++) put(8, mid + (s - (n - 1) / 2.f) * 30, 0);
+        if (!hits.empty() && mode == 12) { // lompat + rantai orb, tiap klik = satu nada
+            float const g = 2770.f, v0 = 595.f;
+            float freeAt = 0;
+            for (size_t i = 0; i < hits.size(); i++) {
+                float h = hits[i];
+                if (h < freeAt) continue;
+                float at = h, y = 0;
+                size_t j = i + 1;
+                for (; j < hits.size() && j - i <= size_t(t.spikes + 1); j++) {
+                    float dt = hits[j] - at;
+                    float ny = y + v0 * dt - g * dt * dt / 2;
+                    if (dt > .38f || dt < .12f || ny < 20 || ny > 170) break;
+                    int const orbs[] = {36, 141, 36, 1022};
+                    put(j - i == 1 ? 36 : orbs[rnd(0, 2)], X(hits[j]), ny / 30);
+                    y = ny; at = hits[j];
+                }
+                float land = at + (v0 + std::sqrt(v0 * v0 + 2 * g * y)) / g;
+                if (j > i + 1) {
+                    for (float s = X(h) + 55; s < X(land) - 45; s += 30) put(8, s, 0);
+                } else {
+                    int n = rnd(1, t.spikes);
+                    for (int s = 0; s < n; s++) put(8, X(h) + v * .21f + (s - (n - 1) / 2.f) * 30, 0);
+                }
+                freeAt = land + .04f;
             }
         } else if (!hits.empty() && (mode == 47 || mode == 1331)) {
-            for (float cx = x + 90; cx < stop; cx += 30) put(block, cx, 7);
+            for (float cx = x + 90; cx < stop; cx += 30) cell(cx, 7);
             bool top = false;
             float late = 30 + t.open * 25;
             for (size_t i = 0; i < hits.size(); i++) {
@@ -197,6 +215,8 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
                     float cx = turns[i] + done + w / 2, cy = h + dir * w / 2;
                     slope(cx, cy - gapV, w, dir < 0, false);
                     slope(cx, cy + gapV, w, dir > 0, true);
+                    int under = std::floor((std::min(h, h + dir * w) - gapV) / 30);
+                    for (int r = std::max(0, under - 3); r < under; r++) cell(cx, r);
                     h += dir * w;
                 }
                 dir = -dir;
@@ -207,7 +227,10 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
             float prev = time;
             auto gate = [&](float gx, int center) {
                 for (int y = 0; y < 10; y++)
-                    if (std::abs(y - center) >= open) put(block, gx, y);
+                    float d = std::abs(y - center);
+                    if (d < open) continue;
+                    if (d - 1 < open) put(8, gx, y, y > center);
+                    else cell(gx, y);
             };
             for (float h : hits) {
                 int reach = std::clamp(int((h - prev) * 5), 1, 2);
@@ -216,15 +239,37 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
                 if (t.open < 2.f && h - prev > .4f) { // demon: rintangan tambahan di tengah
                     float mx = (X(prev) + X(h)) / 2;
                     int m = (old + c) / 2;
-                    put(block, mx, m + 3);
-                    if (m >= 3) put(block, mx, m - 3);
+                    cell(mx, m + 3);
+                    if (m >= 3) cell(mx, m - 3);
                 }
                 gate(X(h), c);
+                if (rnd(0, 2) == 0) put(1705, X(h) - 60, c > 4 ? 0 : 9);
                 prev = h;
             }
         }
         x = stop;
         time = t1;
+    }
+    // pilih potongan grid block sesuai sisi yang terbuka
+    for (auto const& [cx, row] : cells) {
+        bool open[4] = {true, true, true, true}; // atas, kanan, bawah, kiri
+        for (auto const& [ox, orow] : cells) {
+            float dx = ox - cx;
+            if (std::abs(dx) < 15 && orow == row + 1) open[0] = false;
+            if (std::abs(dx) < 15 && orow == row - 1) open[2] = false;
+            if (orow == row && dx > 15 && dx < 45) open[1] = false;
+            if (orow == row && dx < -15 && dx > -45) open[3] = false;
+        }
+        int count = open[0] + open[1] + open[2] + open[3], id = 1, rot = 0;
+        for (int d = 0; d < 4; d++) {
+            if (count == 0) id = 5;
+            else if (count == 1 && open[d]) { id = 2; rot = d * 90; }
+            else if (count == 2 && open[d] && open[(d + 3) % 4]) { id = 3; rot = d * 90; }
+            else if (count == 3 && !open[d]) { id = 6; rot = ((d + 2) % 4) * 90; }
+        }
+        if (count == 2 && open[0] && open[2]) { id = 7; rot = 0; }
+        if (count == 2 && open[1] && open[3]) { id = 7; rot = 90; }
+        out += fmt::format("1,{},2,{:.1f},3,{},6,{};", id, cx, row * 30 + 15, rot);
     }
     return out;
 }
