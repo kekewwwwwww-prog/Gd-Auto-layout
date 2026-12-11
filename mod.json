@@ -5,7 +5,7 @@
   },
   "id": "pemain.auto-layout",
   "name": "Auto Layout",
-  "version": "v1.3.0",
+  "version": "v1.4.0",
   "developer": "Pemain",
   "description": "Buat layout otomatis sesuai difficulty.",
   "settings": {
@@ -15,13 +15,6 @@
       "default": 0,
       "min": -300,
       "max": 300
-    },
-    "block-id": {
-      "type": "int",
-      "name": "ID Grid Block",
-      "default": 83,
-      "min": 1,
-      "max": 4539
     },
     "slope-id": {
       "type": "int",
