@@ -226,11 +226,12 @@ static std::string generate(Tier const& t, Song const& song, float offset) {
             int c = 3;
             float prev = time;
             auto gate = [&](float gx, int center) {
-                for (int y = 0; y < 10; y++)
+                for (int y = 0; y < 10; y++) {
                     float d = std::abs(y - center);
                     if (d < open) continue;
                     if (d - 1 < open) put(8, gx, y, y > center);
                     else cell(gx, y);
+                }
             };
             for (float h : hits) {
                 int reach = std::clamp(int((h - prev) * 5), 1, 2);
